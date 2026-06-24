@@ -717,6 +717,50 @@ class H2OHuggingFaceHubEmbeddings(HuggingFaceHubEmbeddings):
         return rets
 
 
+from langchain_core.embeddings import Embeddings
+
+
+class TwelveLabsEmbeddings(Embeddings):
+    """LangChain embeddings backed by TwelveLabs Marengo (multimodal video/text/image/audio).
+
+    Opt-in via hf_embedding_model='twelvelabs:<model_name>', e.g. 'twelvelabs:marengo3.0'.
+    Requires the official `twelvelabs` SDK (``pip install twelvelabs``) and a
+    ``TWELVELABS_API_KEY`` (grab a free one at https://twelvelabs.io).
+
+    Marengo returns 512-dim vectors that live in the same space for text, image,
+    audio and video, so a text query embedded here can retrieve video-derived
+    documents. This class only handles the text side used by h2oGPT's vector DB.
+    """
+
+    def __init__(self, model_name: str = "marengo3.0", api_key: Optional[str] = None):
+        self.model_name = model_name
+        self.api_key = api_key or os.environ.get("TWELVELABS_API_KEY")
+        if not self.api_key:
+            raise ValueError(
+                "TwelveLabs embeddings require a TWELVELABS_API_KEY env var "
+                "(or api_key argument). Get a free key at https://twelvelabs.io."
+            )
+        try:
+            from twelvelabs import TwelveLabs
+        except ImportError as e:
+            raise ImportError(
+                "twelvelabs package not found, please install it with "
+                "`pip install twelvelabs`"
+            ) from e
+        self._client = TwelveLabs(api_key=self.api_key)
+
+    def _embed_one(self, text: str) -> List[float]:
+        # Marengo rejects empty input; mirror the TEI loader's empty-text guard.
+        resp = self._client.embed.create(model_name=self.model_name, text=text or " ")
+        return list(resp.text_embedding.segments[0].float_)
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [self._embed_one(text) for text in texts]
+
+    def embed_query(self, text: str) -> List[float]:
+        return self._embed_one(text)
+
+
 def make_sources_file(langchain_mode, source_files_added):
     sources_dir = "sources_dir"
     sources_dir = makedirs(sources_dir, exist_ok=True, tmp_ok=True, use_base=True)

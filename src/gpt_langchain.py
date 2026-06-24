@@ -97,7 +97,7 @@ from prompter import non_hf_types, PromptType, Prompter, get_vllm_extra_dict, sy
 from h2o_serpapi import H2OSerpAPIWrapper
 from utils_langchain import StreamingGradioCallbackHandler, _chunk_sources, _add_meta, add_parser, fix_json_meta, \
     load_general_summarization_chain, H2OHuggingFaceHubEmbeddings, make_sources_file, select_docs_with_score, \
-    split_merge_docs, convert_to_genai_schema, PyMuPDF4LLMLoader
+    split_merge_docs, convert_to_genai_schema, PyMuPDF4LLMLoader, TwelveLabsEmbeddings
 
 # to check imports
 # find ./src -name '*.py' |  xargs awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print; }' |  grep 'from langchain\.' |  sed 's/^[ \t]*//' > go.py
@@ -525,7 +525,11 @@ def get_embedding(use_openai_embedding, hf_embedding_model=None, preload=False, 
             # object
             return hf_embedding_model
 
-        if hf_embedding_model.startswith('tei:'):
+        if hf_embedding_model.startswith('twelvelabs:'):
+            # opt-in TwelveLabs Marengo embeddings, e.g. twelvelabs:marengo3.0
+            tl_model = hf_embedding_model.split('twelvelabs:', 1)[1] or 'marengo3.0'
+            embedding = TwelveLabsEmbeddings(model_name=tl_model)
+        elif hf_embedding_model.startswith('tei:'):
             name = 'tei:'.join(hf_embedding_model.split('tei:')[1:])
             if not name.startswith('http'):
                 name = 'http://' + name
@@ -4681,8 +4685,13 @@ def file_to_doc(file,
 
     can_do_audio_transcription = isinstance(file, str) and \
                                  any(file.lower().endswith(x) for x in set_audio_types1) and enable_transcriptions
-    can_do_video_extraction = isinstance(file, str) and \
-                              any([file.endswith(x) for x in video_types]) and extract_frames > 0 and have_fiftyone
+    is_video_file = isinstance(file, str) and any([file.endswith(x) for x in video_types])
+    can_do_video_extraction = is_video_file and extract_frames > 0 and have_fiftyone
+    # Opt-in: analyze the whole video with TwelveLabs Pegasus instead of/in addition to
+    # local frame extraction. Enabled when TWELVELABS_VIDEO=1 and TWELVELABS_API_KEY is set.
+    can_do_twelvelabs_video = is_video_file and \
+                              os.getenv('TWELVELABS_VIDEO', '0') == '1' and \
+                              bool(os.environ.get('TWELVELABS_API_KEY'))
 
     if is_url:
         if is_arxiv:
@@ -4947,9 +4956,24 @@ def file_to_doc(file,
         docs1 = UnstructuredEPubLoader(file).load()
         add_meta(docs1, file, parser='UnstructuredEPubLoader')
         doc1 = chunk_sources(docs1)
-    elif can_do_audio_transcription or can_do_video_extraction:
+    elif can_do_audio_transcription or can_do_video_extraction or can_do_twelvelabs_video:
         handled = False
         e = None
+        if can_do_twelvelabs_video:
+            docs1c_tl = []
+            try:
+                from vision.twelvelabs_video import TwelveLabsVideoLoader
+                tl_model = os.getenv('TWELVELABS_PEGASUS_MODEL', 'pegasus1.5')
+                docs1c_tl = TwelveLabsVideoLoader([file], model_name=tl_model).load()
+                add_meta(docs1c_tl, file, parser='TwelveLabsVideoLoader: %s' % tl_model)
+                hash_of_file = hash_file(file)
+                [doci.metadata.update(source=file, hashid=hash_of_file) for doci in docs1c_tl]
+                docs1c_tl = chunk_sources(docs1c_tl)
+                doc1.extend(docs1c_tl)
+            except BaseException as e0:
+                print("TwelveLabs video analysis: %s" % str(e0), flush=True)
+                e = e0
+            handled |= len(docs1c_tl) > 0
         if can_do_audio_transcription:
             docs1c = []
             try:

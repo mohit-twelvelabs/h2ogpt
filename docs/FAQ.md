@@ -1093,6 +1093,21 @@ By default, image frames are extracted as a separate document, so when viewed in
 
 If you prefer to disable video extraction, choose `--extract_frames=0` with CLI or pick 0 in Document Control in expert settings in UI.
 
+### TwelveLabs video understanding (optional)
+
+Instead of (or in addition to) extracting frames locally, you can have [TwelveLabs](https://twelvelabs.io) Pegasus analyze the whole video (visuals, audio, and temporal context) via API and ingest the resulting description as a document. This is fully opt-in, needs no local GPU or `fiftyone`, and does not change default behavior.
+
+```bash
+pip install twelvelabs            # already in reqs_optional/requirements_optional_image.txt
+export TWELVELABS_API_KEY=...     # free key at https://twelvelabs.io
+export TWELVELABS_VIDEO=1         # turn the backend on for video ingestion
+# optional: export TWELVELABS_PEGASUS_MODEL=pegasus1.5
+```
+
+With `TWELVELABS_VIDEO=1` set, uploaded/ingested video files (URLs or local files) are described by Pegasus and added as text documents.
+
+TwelveLabs also provides [Marengo](https://twelvelabs.io) multimodal embeddings, usable as the vector-DB embedding model by setting `--hf_embedding_model=twelvelabs:marengo3.0` (requires `TWELVELABS_API_KEY`). Because Marengo embeds text, image, audio, and video into one 512-dim space, a text query can retrieve video-derived documents.
+
 ### Image Generation
 
 For image generation, then run:
